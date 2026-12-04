@@ -29,7 +29,7 @@ case "$1 ${2:-}" in
         case "$*" in
             *"getent passwd"*) echo "u:x:1000:1000::/home/u:/bin/bash" ;;
             *"id -gn"*) echo u ;;
-            *ssh_host_ed25519_key.pub*) echo "ssh-ed25519 AAAAstub root@node" ;;
+            *ssh_host_ecdsa_key.pub*) echo "${STUB_HOST_KEY:-ecdsa-sha2-nistp384 AAAAstub root@node}" ;;
         esac ;;
 esac
 exit 0
@@ -81,6 +81,23 @@ lab_opts="$(ssh -F "${tmp}/home/.ssh/config" -G "$lab_ip" 2>/dev/null)"
 not_redirected() { ! grep -qiE '^(proxyjump|remotecommand) ' <<<"$lab_opts"; }
 check "a user's Host * cannot proxy or redirect lab sessions" not_redirected
 check "lab.env is published" grep -qx "PROJECT_SYSTEM_IP=172.18.0.5" "${tmp}/ghenv"
+
+# The lab's own key and the nodes' host keys are ECDSA P-384, and nothing
+# else is accepted from a node.
+lab_dir="$(sed -n 's/^CSIT_LAB_DIR=//p' "${tmp}/ghenv" | tail -n 1)"
+check "the lab's client key is ECDSA P-384" \
+    grep -q '^ecdsa-sha2-nistp384 ' "${lab_dir}/.ssh/id_ecdsa.pub"
+check "the lab block accepts only a P-384 host key" \
+    grep -qx "    HostKeyAlgorithms ecdsa-sha2-nistp384" <<<"$block"
+check "known_hosts records the node's P-384 key" \
+    grep -qx "172.18.0.5 ecdsa-sha2-nistp384 AAAAstub" "${lab_dir}/.ssh/known_hosts"
+for old_key in "ecdsa-sha2-nistp256 AAAAstub root@node" "ssh-ed25519 AAAAstub root@node"; do
+    rc=0
+    lab_up CSIT_LAB_ID=lab7 STUB_HOST_KEY="$old_key" || rc=$?
+    check "a node offering ${old_key%% *} fails lab-up" [ "$rc" -ne 0 ]
+    check "... and is told to rebuild its image" \
+        grep -q "no ECDSA P-384 host key; rebuild its image" "${tmp}/out.log"
+done
 
 # An earlier lab's names stay in GITHUB_ENV, so the ones this lab does not
 # set are emptied rather than left pointing at the old lab.

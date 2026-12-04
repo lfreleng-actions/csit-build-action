@@ -271,6 +271,11 @@ callers pass `node-image` (and `tools-image` when `tools-nodes` is above
 `name@sha256:<digest>`, or a local image ID (`sha256:<id>`) for a build
 on the runner.
 
+A node offers one SSH host key, ECDSA P-384, and lab-up accepts no
+other. An image built from an earlier `docker/Dockerfile.node` offers
+different key types, so lab-up refuses it: rebuild the image when
+moving to a release of this action that expects the P-384 key.
+
 ### Supply chain
 
 - Both stages pin the `ubuntu:24.04` base by digest, and Dependabot
@@ -297,8 +302,8 @@ on the runner.
 
 - `sshd` needs root to bind port 22 and switch to the login user, so
   the images run as root. No host keys ship in an image: each container
-  generates its own at start.
-- lab-up creates a fresh ed25519 key pair and `known_hosts` per lab
+  generates its own ECDSA P-384 key at start.
+- lab-up creates a fresh ECDSA P-384 key pair and `known_hosts` per lab
   under `RUNNER_TEMP`. Its `~/.ssh/config` block sets
   `StrictHostKeyChecking yes` and `ForwardAgent no` for the lab hosts
   and sits before any

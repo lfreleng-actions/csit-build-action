@@ -28,10 +28,10 @@
 # The images are never built here: the caller names them, ideally pinned by
 # digest, and they are used if present locally or pulled.
 #
-# Every lab gets a private directory (CSIT_LAB_DIR) holding its own ed25519
-# client key and a known_hosts built from each container's freshly generated
-# host key, so SSH to the nodes is strictly host-key checked and the runner's
-# own keys are never read or written.
+# Every lab gets a private directory (CSIT_LAB_DIR) holding its own ECDSA
+# P-384 client key and a known_hosts built from each container's freshly
+# generated host key, so SSH to the nodes is strictly host-key checked and
+# the runner's own keys are never read or written.
 #
 # Under Actions it also sets the step outputs project-system-ip and
 # lab-env-file.
@@ -111,7 +111,7 @@ LAB_ENV="${CSIT_LAB_DIR}/lab.env"
 [ -n "${GITHUB_ENV:-}" ] && echo "CSIT_LAB_DIR=${CSIT_LAB_DIR}" >>"$GITHUB_ENV"
 
 node_user="${USER:-runner}"
-key="${CSIT_LAB_DIR}/.ssh/id_ed25519"
+key="${CSIT_LAB_DIR}/.ssh/id_ecdsa"
 known_hosts="${CSIT_LAB_DIR}/.ssh/known_hosts"
 
 echo "---> CSIT docker lab: ${PROJECT_NODES} project node(s), ${TOOLS_NODES} tools node(s)"
@@ -128,7 +128,7 @@ exec {ssh_lock}>>"${HOME}/.ssh/csit-build-action.lock"
 # the same ID (local runs reuse csit-local) is replaced, never trusted.
 rm -rf "$CSIT_LAB_DIR"
 mkdir -m 700 "$CSIT_LAB_DIR" "${CSIT_LAB_DIR}/.ssh"
-ssh-keygen -t ed25519 -N "" -C "csit-lab-${CSIT_LAB_ID}" -f "$key" -q
+ssh-keygen -t ecdsa -b 384 -N "" -C "csit-lab-${CSIT_LAB_ID}" -f "$key" -q
 : > "$known_hosts"
 # IPv6 is disabled per-interface inside a container on an IPv4-only docker
 # network, so `ip -6 addr add` fails with "IPv6 is disabled on this device".
@@ -220,12 +220,13 @@ start_node() {
     ip=$(docker inspect -f "{{ (index .NetworkSettings.Networks \"${NET}\").IPAddress }}" "$name")
     # The entrypoint generates host keys on start, so wait for them.
     for i in $(seq 1 30); do
-        hostkey=$(docker exec "$name" cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null || true)
+        hostkey=$(docker exec "$name" cat /etc/ssh/ssh_host_ecdsa_key.pub 2>/dev/null || true)
         [ -n "$hostkey" ] && break
         sleep 1
     done
-    if [[ "$hostkey" != ssh-ed25519\ * ]]; then
-        echo "ERROR: ${name} has no ed25519 host key" >&2
+    # An image built before the nodes moved to P-384 offers a P-256 key here.
+    if [[ "$hostkey" != ecdsa-sha2-nistp384\ * ]]; then
+        echo "ERROR: ${name} has no ECDSA P-384 host key; rebuild its image from docker/Dockerfile.node" >&2
         return 1
     fi
     echo "${ip} $(cut -d' ' -f1,2 <<<"$hostkey")" >> "$known_hosts"
@@ -286,7 +287,7 @@ trap 'rm -f "$tmp_config"' EXIT
     echo "    ForwardAgent no"
     echo "    UserKnownHostsFile \"${known_hosts}\""
     echo "    StrictHostKeyChecking yes"
-    echo "    HostKeyAlgorithms ssh-ed25519"
+    echo "    HostKeyAlgorithms ecdsa-sha2-nistp384"
     echo "    LogLevel ERROR"
     echo "    ServerAliveInterval 30"
     # A user's Host * must not proxy, multiplex or redirect lab sessions.
