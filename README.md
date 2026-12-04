@@ -285,6 +285,16 @@ moving to a release of this action that expects the P-384 key.
 - The `node` stage runs `apt-get upgrade` at build time on top of the
   digest-pinned base, and `tools` inherits it, so a build picks up distro
   security fixes the base predates.
+- APT fetches over HTTPS. Before its first fetch the `node` stage
+  switches the Ubuntu sources to `https://` and fails the build if any
+  `.list` or `.sources` file under `/etc/apt` still names `http://`, or
+  if that search cannot run. Ubuntu's base image ships no CA bundle,
+  so that first fetch, and the install of `ca-certificates`, verify the
+  mirror against a bundle bind-mounted from the `ca` stage (`alpine`);
+  every later fetch uses the image's own trust store. A digest pins the
+  `ca` stage and Dependabot keeps it current like the base. The build
+  mounts its bundle for one `RUN` instruction and never copies it, so it
+  never enters an image.
 - hadolint runs in pre-commit with `.hadolint.yaml`, which records the
   justification for each ignored rule.
 - The `Node images` CI job builds both targets with the OpenDaylight
