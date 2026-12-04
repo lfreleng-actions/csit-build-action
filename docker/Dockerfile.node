@@ -28,7 +28,12 @@
 # pinned (see .hadolint.yaml, DL3008); CI builds both targets and gates them
 # on an SBOM + Grype scan instead. The node stage upgrades distro packages
 # at build time, so security updates published after the pinned base was
-# built are included.
+# built are included. APT fetches over HTTPS: the node stage switches the
+# Ubuntu sources to https:// before its first fetch, which verifies the
+# mirror against a CA bundle bind-mounted from the ca stage until the
+# image's own ca-certificates is installed. The ca stage is pinned by
+# digest and kept current by Dependabot like the base, and its bundle is
+# mounted, never copied, so it never enters the image.
 #
 # Root: the nodes stand in for whole VMs. sshd must start as root to bind
 # port 22 and switch to the logged-in user, and suites run sudo on the
@@ -38,6 +43,11 @@
 # Empty unless the caller passes --build-context packages=<dir>.
 FROM scratch AS packages
 
+# Lends its CA bundle to the node stage's first APT fetch and nothing
+# else: Ubuntu's image points APT at plain HTTP and ships no bundle to
+# verify an HTTPS mirror against until ca-certificates is installed.
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS ca
+
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS node
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -45,7 +55,22 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY install-packages.sh /usr/local/sbin/csit-install-packages
 RUN --mount=type=bind,from=packages,target=/tmp/csit-packages \
-    apt-get update \
+    --mount=type=bind,from=ca,source=/etc/ssl/certs/ca-certificates.crt,target=/run/bootstrap-ca.crt \
+    sed -i 's|^URIs: http://|URIs: https://|' \
+        /etc/apt/sources.list.d/ubuntu.sources \
+    && if grep -rs --include='*.list' --include='*.sources' \
+        '^[^#]*http://' /etc/apt; then \
+        echo 'An APT source still uses plain HTTP' >&2; \
+        exit 1; \
+    elif [ "$?" -ne 1 ]; then \
+        echo 'The APT source check could not run' >&2; \
+        exit 1; \
+    fi \
+    && apt-get -o Acquire::https::CaInfo=/run/bootstrap-ca.crt \
+        update --error-on=any \
+    && apt-get -o Acquire::https::CaInfo=/run/bootstrap-ca.crt \
+        install -y --no-install-recommends ca-certificates \
+    && apt-get update --error-on=any \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
