@@ -204,7 +204,7 @@ fi
 # pass USER_HOME as $HOME, but later -v options win, so point both at the
 # lab's own key. A few suites hard-code id_rsa; paramiko detects the key type
 # from the file, so a link with that name is enough.
-ln -sf id_ed25519 "${CSIT_LAB_DIR}/.ssh/id_rsa"
+ln -sf id_ecdsa "${CSIT_LAB_DIR}/.ssh/id_rsa"
 # The runners expand ${TESTOPTIONS} unquoted, so whitespace in the lab path
 # would split it into extra robot arguments; quotes inside the value do not
 # survive that. Point robot at a whitespace-free link to the lab instead.
@@ -215,7 +215,7 @@ if [[ "$robot_home" =~ [[:space:]] ]]; then
     robot_home="${lab_alias}/lab"
 fi
 TESTOPTIONS="-v DEFAULT_USER:${USER:-runner} ${TESTOPTIONS:-}"
-TESTOPTIONS+=" -v USER_HOME:${robot_home} -v SSH_KEY:id_ed25519"
+TESTOPTIONS+=" -v USER_HOME:${robot_home} -v SSH_KEY:id_ecdsa"
 export TESTOPTIONS
 echo "---> ${runner}"
 bash "${CSIT_SCRIPTS_DIR}/${runner}"
