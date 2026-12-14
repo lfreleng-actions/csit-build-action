@@ -12,7 +12,26 @@ from datetime import UTC, datetime
 from fnmatch import fnmatch
 from html import escape
 from pathlib import Path
+from typing import Literal, TypedDict
 from urllib.parse import quote
+
+
+class MissingJobRow(TypedDict):
+    job: str
+    state: Literal["missing"]
+
+
+class ResultJobRow(TypedDict):
+    job: str
+    state: Literal["pass", "fail"]
+    passed: int
+    total: int
+    pct: float
+    skipped: int
+
+
+JobRow = MissingJobRow | ResultJobRow
+
 
 # Files report.html/log.html reference by relative path, kept beside them.
 SUPPORT_FILES = ("log-*.js", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.svg")
@@ -175,11 +194,11 @@ def copy_drilldown(src: Path, dst: Path, skip: Path) -> list[str]:
 
 def write_site(
     out: Path,
-    rows,
+    rows: list[JobRow],
     title: str,
     good: int,
     total_jobs: int,
-    results=None,
+    results: Path | None = None,
     created: Path | None = None,
 ) -> None:
     """Write the published report: a landing page plus machine-readable JSON.
@@ -190,7 +209,7 @@ def write_site(
     is the directory publishing made under results, if any; it is marked
     so later summaries skip it.
     """
-    body = []
+    body: list[str] = []
     jobs = out / JOBS_DIR
     # Marked before any copying, so the walk below and later summaries both
     # treat the site and its drill-down tree as published output, not jobs.
@@ -284,12 +303,12 @@ def write_site(
 MD_STATE = {"pass": "\u2705", "fail": "\u274c", "missing": "\u26a0\ufe0f no results"}
 
 
-def md_cell(text) -> str:
+def md_cell(text: str) -> str:
     """Text safe in one markdown table cell: no pipes or line breaks."""
     return " ".join(str(text).replace("\\", "\\\\").replace("|", "\\|").split())
 
 
-def md_row(r):
+def md_row(r: JobRow) -> str:
     """One markdown row, with a job that produced nothing still present."""
     job = md_cell(r["job"])
     if r["state"] == "missing":
@@ -355,7 +374,7 @@ def unsafe_links(html: Path) -> list[Path]:
     """
     if linked(html):
         return [html]
-    found = []
+    found: list[Path] = []
     for top, dirs, files in os.walk(html):
         here = Path(top)
         for name in dirs + files:

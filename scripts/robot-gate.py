@@ -36,6 +36,7 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Iterator, Sequence
 from itertools import dropwhile
 from pathlib import Path
 
@@ -63,28 +64,35 @@ def use_pinned_python() -> None:
 # Before csit_site, which needs a newer Python than the caller may have.
 use_pinned_python()
 
+from typing import TypedDict  # noqa: E402
+
 # The site renderer sits beside this script, first on sys.path: no packaging.
 from csit_site import (  # noqa: E402
+    JobRow,
     created_top,
     html_overlaps_job,
     job_list,
     linked,
-    md_cell,
     md_row,
     unsafe_links,
     write_replacing,
     write_site,
 )
+from robot_render import RobotTest, SuiteResult, suite_table, test_list  # noqa: E402
 
 # A wall of failures helps nobody, and GitHub truncates a step summary at
 # 1 MiB. Enough to see the pattern, the artifact has the rest.
 MAX_FAILED_LISTED = 25
 
-# A summary over GitHub's 1 MiB limit is cut mid-table, untrustworthy just
-# when a job is big; at ~40 bytes a row this stays well clear of it.
-MAX_TESTS_LISTED = 2000
 
-STATUS_MARK = {"PASS": "\u2705", "FAIL": "\u274c", "SKIP": "\u23ed\ufe0f"}
+class RobotResult(TypedDict):
+    name: str
+    passed: int
+    total: int
+    pct: float
+    skipped: int
+    failed: list[str]
+    suites: list[SuiteResult]
 
 
 def emit(text: str) -> None:
@@ -97,7 +105,7 @@ def emit(text: str) -> None:
         print(text)
 
 
-def walk_suites(elem, prefix=""):
+def walk_suites(elem: ET.Element, prefix: str = "") -> Iterator[SuiteResult]:
     """Yield (dotted suite name, [(test name, status)]) for every suite.
 
     Robot nests suites arbitrarily and ElementTree has no parent links, so the
@@ -107,7 +115,7 @@ def walk_suites(elem, prefix=""):
     for suite in elem.findall("suite"):
         name = suite.get("name") or "?"
         path = f"{prefix}.{name}" if prefix else name
-        tests = []
+        tests: list[RobotTest] = []
         for test in suite.findall("test"):
             status = test.find("status")
             tests.append(
@@ -121,7 +129,7 @@ def walk_suites(elem, prefix=""):
         yield from walk_suites(suite, path)
 
 
-def read_results(path, detail=False):
+def read_results(path: str | Path, detail: bool = False) -> RobotResult:
     """Return a result dict for one robot run.
 
     Raises OSError, ET.ParseError or ValueError if the file is unusable, so
@@ -150,7 +158,7 @@ def read_results(path, detail=False):
     # thresholds were tuned on; skips are reported but kept out of the verdict.
     total = passed + int(stat.get("fail", 0))
 
-    failed = []
+    failed: list[str] = []
     for test in root.iter("test"):
         status = test.find("status")
         if status is not None and status.get("status") == "FAIL":
@@ -158,7 +166,7 @@ def read_results(path, detail=False):
 
     # Robot names the run on the top <suite>; the <robot> root carries none.
     top = root.find("./suite")
-    result = {
+    result: RobotResult = {
         "name": (top.get("name") if top is not None else None) or "robot",
         "passed": passed,
         "total": total,
@@ -170,54 +178,7 @@ def read_results(path, detail=False):
     return result
 
 
-def suite_table(suites):
-    """One row per robot suite, so every test in the run is accounted for."""
-    rows = [
-        "| Suite | Tests | \u2705 | \u274c | \u23ed\ufe0f | Pass rate |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    for path, tests in suites:
-        passed = sum(1 for _, st in tests if st == "PASS")
-        failed = sum(1 for _, st in tests if st == "FAIL")
-        skipped = sum(1 for _, st in tests if st == "SKIP")
-        denom = passed + failed
-        rate = f"{100.0 * passed / denom:.2f}%" if denom else "\u2013"
-        name = md_cell(path)
-        rows.append(
-            f"| {name} | {len(tests)} | {passed} | {failed} | {skipped} | {rate} |"
-        )
-    return rows
-
-
-def test_list(suites):
-    """Every test name with its status, collapsed by default.
-
-    The suite table above says how many; a release discussion regularly needs
-    to know exactly which. log.html in the artifact is the richer view, but it
-    costs a download -- this is the same information one click away.
-    """
-    total = sum(len(tests) for _, tests in suites)
-    lines = [f"<details><summary>All {total} tests</summary>", ""]
-    shown = 0
-    for path, tests in suites:
-        if not tests:
-            continue
-        if shown >= MAX_TESTS_LISTED:
-            break
-        lines += [f"**{path}**", ""]
-        for name, status in tests:
-            if shown >= MAX_TESTS_LISTED:
-                break
-            lines.append(f"- {STATUS_MARK.get(status, status)} {name}")
-            shown += 1
-        lines.append("")
-    if shown < total:
-        lines += [f"... and {total - shown} more, see `log.html`.", ""]
-    lines.append("</details>")
-    return lines
-
-
-def gate(argv):
+def gate(argv: Sequence[str]) -> int:
     """Report one job's result and apply the Jenkins pass/unstable thresholds."""
     path = argv[0]
     pass_thr = float(argv[1]) if len(argv) > 1 else 100.0
@@ -302,7 +263,7 @@ def job_threshold(job_dir: Path) -> float:
         return 100.0
 
 
-def summarise(argv, html_dir="", title=""):
+def summarise(argv: Sequence[str], html_dir: str = "", title: str = "") -> int:
     """Render the cross-job go/no-go table from downloaded job artifacts."""
     root = Path(argv[0])
     if ".." in dropwhile("..".__eq__, Path(html_dir).parts):
@@ -333,7 +294,7 @@ def summarise(argv, html_dir="", title=""):
         print(f"ROBOT GATE: {err}", file=sys.stderr)
         return 2
 
-    rows = []
+    rows: list[JobRow] = []
     for name in expected:
         xml = root / name / "output.xml"
         try:
@@ -406,7 +367,7 @@ def summarise(argv, html_dir="", title=""):
     return 0
 
 
-def main():
+def main() -> int:
     """Dispatch to the gate or the summary renderer."""
     argv = sys.argv[1:]
     if argv and argv[0] == "--summary":

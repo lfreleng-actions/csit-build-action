@@ -59,6 +59,32 @@ EOF
 results "${tmp}/green.xml" 9 0
 results "${tmp}/red.xml" 8 1
 
+# Simulate a caller whose typing module predates TypedDict. The re-exec
+# starts a fresh interpreter, so the pinned side still has its normal typing.
+: >"${log}"
+if CSIT_PYTHON="${wrapper}" python3 - "${gate}" "${tmp}/green.xml" \
+    >/dev/null 2>&1 <<'PY'
+import ast
+import runpy
+import sys
+import typing
+
+sys.argv = sys.argv[1:]
+with open(sys.argv[0], encoding="utf-8") as source:
+    ast.parse(source.read(), feature_version=(3, 7))
+del typing.TypedDict
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+then
+    if [ "$(wc -l <"${log}")" -eq 1 ]; then
+        pass "caller without TypedDict reaches the pinned interpreter"
+    else
+        flunk "caller without TypedDict did not hand off exactly once"
+    fi
+else
+    flunk "caller without TypedDict failed before the pinned handoff"
+fi
+
 # --- gate mode hands off --------------------------------------------------
 : >"${log}"
 set +e
