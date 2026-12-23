@@ -46,7 +46,7 @@ FROM scratch AS packages
 # Lends its CA bundle to the node stage's first APT fetch and nothing
 # else: Ubuntu's image points APT at plain HTTP and ships no bundle to
 # verify an HTTPS mirror against until ca-certificates is installed.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS ca
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS ca
 
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS node
 
