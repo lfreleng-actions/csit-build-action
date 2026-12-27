@@ -112,5 +112,163 @@ class ReadResultsTests(unittest.TestCase):
         )
 
 
+class SummaryMarkdownTests(unittest.TestCase):
+    NAME = "a\n</details>\n# pwn | <b>x</b>"
+
+    def test_gate_heading_escapes_job_and_top_suite_names(self) -> None:
+        xml = _output(
+            '<stat pass="1" fail="0">All Tests</stat>',
+            '<suite name="a&#10;&lt;/details&gt;&#10;# pwn"/>',
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch, "output.xml")
+            path.write_text(xml, encoding="utf-8")
+            summary = Path(scratch, "summary.md")
+            for job in ("", "a\n</details>\n# pwn"):
+                with (
+                    self.subTest(job=job),
+                    patch.dict(
+                        os.environ,
+                        {"CSIT_JOB": job, "GITHUB_STEP_SUMMARY": str(summary)},
+                    ),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    summary.write_text("", encoding="utf-8")
+                    self.assertEqual(gate.gate([str(path)]), 0)
+                    lines = summary.read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(
+                        lines[0],
+                        r"### ✅ a &lt;/details&gt; \# pwn — 1/1 passed (100.00%)",
+                    )
+
+    def test_test_list_keeps_names_inside_its_block(self) -> None:
+        lines = render.test_list([(self.NAME, [(self.NAME, "FAIL")])])
+        self.assertEqual(sum("<details>" in line for line in lines), 1)
+        self.assertEqual(
+            [i for i, line in enumerate(lines) if "</details>" in line],
+            [len(lines) - 1],
+        )
+        self.assertTrue(all("\n" not in line for line in lines))
+
+    def test_md_cell_escapes_html_pipes_and_line_breaks(self) -> None:
+        cell = gate.md_cell(self.NAME)
+        self.assertNotIn("<", cell)
+        self.assertNotIn("\n", cell)
+        self.assertNotIn(" | ", cell)
+        self.assertEqual(
+            cell,
+            r"a &lt;/details&gt; \# pwn \| &lt;b&gt;x&lt;/b&gt;",
+        )
+
+    def test_test_list_escapes_markdown_images_and_links(self) -> None:
+        name = "![passed](https://example.com/badge.svg)"
+        escaped = r"\!\[passed\]\(https\://example.com/badge.svg\)"
+        link = "[passed](https://example.com/badge.svg)"
+        escaped_link = r"\[passed\]\(https\://example.com/badge.svg\)"
+        lines = render.test_list([(name, [(name, "PASS")]), (link, [(link, "PASS")])])
+        self.assertIn(f"**{escaped}**", lines)
+        self.assertIn(f"- ✅ {escaped}", lines)
+        self.assertIn(f"**{escaped_link}**", lines)
+        self.assertIn(f"- ✅ {escaped_link}", lines)
+        self.assertTrue(
+            any(f"| {escaped} |" in row for row in render.suite_table([(name, [])]))
+        )
+
+    def test_test_list_escapes_dash_and_numbered_names(self) -> None:
+        lines = render.test_list(
+            [
+                ("--", [("--", "FAIL")]),
+                ("- -", [("- -", "FAIL")]),
+                ("- Setup", [("- Setup", "FAIL")]),
+                ("1. Setup", [("1. Setup", "FAIL")]),
+            ]
+        )
+        self.assertIn(r"**\-\-**", lines)
+        self.assertIn(r"- ❌ \-\-", lines)
+        self.assertIn(r"**\- \-**", lines)
+        self.assertIn(r"- ❌ \- \-", lines)
+        self.assertIn(r"**\- Setup**", lines)
+        self.assertIn(r"- ❌ \- Setup", lines)
+        self.assertIn(r"**1\. Setup**", lines)
+        self.assertIn(r"- ❌ 1\. Setup", lines)
+        self.assertEqual(gate.md_cell("set-up"), "set-up")
+
+    def test_failed_test_list_escapes_dash_only_name(self) -> None:
+        xml = _output(
+            '<stat pass="0" fail="1">All Tests</stat>',
+            '<suite name="root"><test name="--"><status status="FAIL"/></test></suite>',
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch, "output.xml")
+            path.write_text(xml, encoding="utf-8")
+            output = io.StringIO()
+            with (
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(gate.gate([str(path)]), 1)
+
+        self.assertIn(r"- \-\-", output.getvalue().splitlines())
+
+    def test_failed_test_list_escapes_spaced_hyphen_name(self) -> None:
+        xml = _output(
+            '<stat pass="0" fail="1">All Tests</stat>',
+            '<suite name="root"><test name="- -"><status status="FAIL"/></test></suite>',
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch, "output.xml")
+            path.write_text(xml, encoding="utf-8")
+            output = io.StringIO()
+            with (
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(gate.gate([str(path)]), 1)
+
+        self.assertIn(r"- \- \-", output.getvalue().splitlines())
+
+    def test_failed_test_list_escapes_leading_hyphen_name(self) -> None:
+        xml = _output(
+            '<stat pass="0" fail="1">All Tests</stat>',
+            '<suite name="root"><test name="- Setup">'
+            '<status status="FAIL"/></test></suite>',
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch, "output.xml")
+            path.write_text(xml, encoding="utf-8")
+            output = io.StringIO()
+            with (
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(gate.gate([str(path)]), 1)
+
+        self.assertIn(r"- \- Setup", output.getvalue().splitlines())
+
+    def test_failed_test_list_escapes_name(self) -> None:
+        xml = _output(
+            '<stat pass="0" fail="1">All Tests</stat>',
+            '<suite name="root"><test name="a&#10;&lt;/details&gt;&#10;# pwn | '
+            '&lt;b&gt;x&lt;/b&gt;"><status status="FAIL"/></test></suite>',
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch, "output.xml")
+            path.write_text(xml, encoding="utf-8")
+            output = io.StringIO()
+            with (
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(gate.gate([str(path)]), 1)
+
+        lines = output.getvalue().splitlines()
+        failed_start = lines.index("<details><summary>1 failed test</summary>")
+        self.assertEqual(
+            lines[failed_start + 2],
+            r"- a &lt;/details&gt; \# pwn \| &lt;b&gt;x&lt;/b&gt;",
+        )
+        self.assertEqual(lines.count("</details>"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

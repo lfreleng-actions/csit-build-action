@@ -74,6 +74,7 @@ from csit_site import (  # noqa: E402
     html_overlaps_job,
     job_list,
     linked,
+    md_cell,
     md_row,
     unsafe_links,
     write_replacing,
@@ -223,7 +224,7 @@ def gate(argv: Sequence[str]) -> int:
         json.dumps({"pass_threshold": pass_thr, "ok": ok}) + "\n",
     )
     mark = "\u2705" if ok else "\u274c"
-    job = os.environ.get("CSIT_JOB") or res["name"]
+    job = md_cell(os.environ.get("CSIT_JOB") or res["name"])
     skipped = f", {res['skipped']} skipped" if res["skipped"] else ""
     lines = [
         f"### {mark} {job} \u2014 {passed}/{total} passed ({pct:.2f}%){skipped}",
@@ -246,7 +247,7 @@ def gate(argv: Sequence[str]) -> int:
         shown = failed[:MAX_FAILED_LISTED]
         plural = "s" if len(failed) != 1 else ""
         lines += [f"<details><summary>{len(failed)} failed test{plural}</summary>", ""]
-        lines.extend(f"- {name}" for name in shown)
+        lines.extend(f"- {md_cell(name)}" for name in shown)
         if len(failed) > len(shown):
             lines.append(f"- ... and {len(failed) - len(shown)} more")
         lines += ["", "</details>", ""]

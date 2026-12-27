@@ -35,6 +35,7 @@ JobRow = MissingJobRow | ResultJobRow
 
 # Files report.html/log.html reference by relative path, kept beside them.
 SUPPORT_FILES = ("log-*.js", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.svg")
+_MD_PUNCTUATION = r"\`*_{}[]()#+!|~:@"
 
 # Same look as lfreleng-actions/github-security-report-action. Inlined, with
 # no jinja or CDN, so a release gate never waits on a third-party asset.
@@ -304,8 +305,18 @@ MD_STATE = {"pass": "\u2705", "fail": "\u274c", "missing": "\u26a0\ufe0f no resu
 
 
 def md_cell(text: str) -> str:
-    """Text safe in one markdown table cell: no pipes or line breaks."""
-    return " ".join(str(text).replace("\\", "\\\\").replace("|", "\\|").split())
+    """Text safe in Markdown: no raw HTML, pipes, or line breaks."""
+    text = escape(str(text), quote=False)
+    text = "".join(f"\\{char}" if char in _MD_PUNCTUATION else char for char in text)
+    text = " ".join(text.split())
+    if text and set(text) <= {"-", " "}:
+        text = text.replace("-", r"\-")
+    elif text.startswith("- "):
+        text = "\\" + text
+    first = text.partition(" ")[0]
+    if first.endswith(".") and first[:-1].isascii() and first[:-1].isdigit():
+        text = text.replace(".", r"\.", 1)
+    return text.replace("www.", r"www\.")
 
 
 def md_row(r: JobRow) -> str:

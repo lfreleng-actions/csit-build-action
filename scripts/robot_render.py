@@ -50,11 +50,12 @@ def test_list(suites: Sequence[SuiteResult]) -> list[str]:
             continue
         if shown >= MAX_TESTS_LISTED:
             break
-        lines += [f"**{path}**", ""]
+        lines += [f"**{md_cell(path)}**", ""]
         for name, status in tests:
             if shown >= MAX_TESTS_LISTED:
                 break
-            lines.append(f"- {STATUS_MARK.get(status, status)} {name}")
+            mark = md_cell(STATUS_MARK.get(status, status))
+            lines.append(f"- {mark} {md_cell(name)}")
             shown += 1
         lines.append("")
     if shown < total:
