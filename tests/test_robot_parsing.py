@@ -92,6 +92,25 @@ class ReadResultsTests(unittest.TestCase):
             (result["passed"], result["total"], result["skipped"]), (9, 10, 2)
         )
 
+    def test_deep_nesting_does_not_raise_recursion_error(self) -> None:
+        depth = 3000
+        body = '<suite name="s">' * depth + "</suite>" * depth
+        result = self._read(_output('<stat pass="1" fail="0">All Tests</stat>', body))
+        self.assertEqual(len(result["suites"]), 1)
+        self.assertEqual(result["suites"][0][0], ".".join(["s"] * depth))
+
+    def test_suite_order_is_unchanged(self) -> None:
+        body = (
+            '<suite name="a"><test name="t1"><status status="PASS"/></test>'
+            '<suite name="b"><test name="t2"><status status="FAIL"/></test></suite>'
+            '<suite name="c"/></suite>'
+            '<suite name="d"/>'
+        )
+        result = self._read(_output('<stat pass="1" fail="1">All Tests</stat>', body))
+        self.assertEqual(
+            [path for path, _ in result["suites"]], ["a", "a.b", "a.c", "d"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

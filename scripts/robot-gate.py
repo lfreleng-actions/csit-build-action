@@ -116,10 +116,17 @@ def walk_suites(elem: ET.Element, prefix: str = "") -> Iterator[SuiteResult]:
     Robot nests suites arbitrarily and ElementTree has no parent links, so the
     dotted path is carried down rather than reconstructed. A suite with no
     tests at all is still yielded: an empty suite is a result worth seeing.
+
+    An explicit stack preserves depth-first document order without using
+    Python's recursion limit.
     """
-    for suite in elem.findall("suite"):
+    stack: list[tuple[ET.Element, str]] = [
+        (suite, prefix) for suite in reversed(elem.findall("suite"))
+    ]
+    while stack:
+        suite, parent = stack.pop()
         name = suite.get("name") or "?"
-        path = f"{prefix}.{name}" if prefix else name
+        path = f"{parent}.{name}" if parent else name
         tests: list[RobotTest] = []
         for test in suite.findall("test"):
             status = test.find("status")
@@ -129,9 +136,10 @@ def walk_suites(elem: ET.Element, prefix: str = "") -> Iterator[SuiteResult]:
                     status.get("status", "?") if status is not None else "?",
                 )
             )
-        if tests or not suite.findall("suite"):
+        children = suite.findall("suite")
+        if tests or not children:
             yield path, tests
-        yield from walk_suites(suite, path)
+        stack.extend((child, path) for child in reversed(children))
 
 
 def stat_count(stat: ET.Element, key: str) -> int:
