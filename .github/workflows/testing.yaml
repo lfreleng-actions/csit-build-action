@@ -69,6 +69,13 @@ jobs:
           # Robot gate pinned Python
           bash tests/test-pinned-python.sh
 
+      # The Python unit tests: every tests/test_*.py, standard library only.
+      - name: "Python unit tests"
+        shell: bash
+        run: |
+          # Python unit tests
+          python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+
       # Explicit URLs, pinned and snapshot Maven coordinates and the
       # version-pom lookup, against a throwaway repository on localhost.
       - name: "Artifact resolution"
