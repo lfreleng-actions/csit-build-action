@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -84,6 +85,10 @@ from robot_render import RobotTest, SuiteResult, suite_table, test_list  # noqa:
 # 1 MiB. Enough to see the pattern, the artifact has the rest.
 MAX_FAILED_LISTED = 25
 
+# Robot counts contain ASCII digits; int() also accepts signs, whitespace,
+# and non-ASCII digits.
+COUNT = re.compile(r"[0-9]+")
+
 
 class RobotResult(TypedDict):
     name: str
@@ -129,6 +134,14 @@ def walk_suites(elem: ET.Element, prefix: str = "") -> Iterator[SuiteResult]:
         yield from walk_suites(suite, path)
 
 
+def stat_count(stat: ET.Element, key: str) -> int:
+    """Read one count from the All Tests stat, rejecting malformed values."""
+    raw = stat.get(key, "0")
+    if not COUNT.fullmatch(raw):
+        raise ValueError(f"<stat {key}> is not a count")
+    return int(raw)
+
+
 def read_results(path: str | Path, detail: bool = False) -> RobotResult:
     """Return a result dict for one robot run.
 
@@ -153,10 +166,10 @@ def read_results(path: str | Path, detail: bool = False) -> RobotResult:
     if stat is None:
         raise ValueError("no All Tests total in <statistics><total>")
 
-    passed = int(stat.get("pass", 0))
+    passed = stat_count(stat, "pass")
     # Pass rate stays passed/(passed+failed), as the Jenkins Robot plugin
     # thresholds were tuned on; skips are reported but kept out of the verdict.
-    total = passed + int(stat.get("fail", 0))
+    total = passed + stat_count(stat, "fail")
 
     failed: list[str] = []
     for test in root.iter("test"):
@@ -171,7 +184,7 @@ def read_results(path: str | Path, detail: bool = False) -> RobotResult:
         "passed": passed,
         "total": total,
         "pct": 100.0 * passed / total if total else 0.0,
-        "skipped": int(stat.get("skip", 0)),
+        "skipped": stat_count(stat, "skip"),
         "failed": failed,
         "suites": list(walk_suites(root)) if detail else [],
     }
