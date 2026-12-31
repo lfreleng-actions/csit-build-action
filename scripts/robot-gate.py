@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -73,6 +74,7 @@ from csit_site import (  # noqa: E402
     html_overlaps_job,
     job_list,
     linked,
+    md_cell,
     md_row,
     unsafe_links,
     write_replacing,
@@ -83,6 +85,10 @@ from robot_render import RobotTest, SuiteResult, suite_table, test_list  # noqa:
 # A wall of failures helps nobody, and GitHub truncates a step summary at
 # 1 MiB. Enough to see the pattern, the artifact has the rest.
 MAX_FAILED_LISTED = 25
+
+# Robot counts contain ASCII digits; int() also accepts signs, whitespace,
+# and non-ASCII digits.
+COUNT = re.compile(r"[0-9]+")
 
 
 class RobotResult(TypedDict):
@@ -111,10 +117,17 @@ def walk_suites(elem: ET.Element, prefix: str = "") -> Iterator[SuiteResult]:
     Robot nests suites arbitrarily and ElementTree has no parent links, so the
     dotted path is carried down rather than reconstructed. A suite with no
     tests at all is still yielded: an empty suite is a result worth seeing.
+
+    An explicit stack preserves depth-first document order without using
+    Python's recursion limit.
     """
-    for suite in elem.findall("suite"):
+    stack: list[tuple[ET.Element, str]] = [
+        (suite, prefix) for suite in reversed(elem.findall("suite"))
+    ]
+    while stack:
+        suite, parent = stack.pop()
         name = suite.get("name") or "?"
-        path = f"{prefix}.{name}" if prefix else name
+        path = f"{parent}.{name}" if parent else name
         tests: list[RobotTest] = []
         for test in suite.findall("test"):
             status = test.find("status")
@@ -124,9 +137,18 @@ def walk_suites(elem: ET.Element, prefix: str = "") -> Iterator[SuiteResult]:
                     status.get("status", "?") if status is not None else "?",
                 )
             )
-        if tests or not suite.findall("suite"):
+        children = suite.findall("suite")
+        if tests or not children:
             yield path, tests
-        yield from walk_suites(suite, path)
+        stack.extend((child, path) for child in reversed(children))
+
+
+def stat_count(stat: ET.Element, key: str) -> int:
+    """Read one count from the All Tests stat, rejecting malformed values."""
+    raw = stat.get(key, "0")
+    if not COUNT.fullmatch(raw):
+        raise ValueError(f"<stat {key}> is not a count")
+    return int(raw)
 
 
 def read_results(path: str | Path, detail: bool = False) -> RobotResult:
@@ -153,10 +175,10 @@ def read_results(path: str | Path, detail: bool = False) -> RobotResult:
     if stat is None:
         raise ValueError("no All Tests total in <statistics><total>")
 
-    passed = int(stat.get("pass", 0))
+    passed = stat_count(stat, "pass")
     # Pass rate stays passed/(passed+failed), as the Jenkins Robot plugin
     # thresholds were tuned on; skips are reported but kept out of the verdict.
-    total = passed + int(stat.get("fail", 0))
+    total = passed + stat_count(stat, "fail")
 
     failed: list[str] = []
     for test in root.iter("test"):
@@ -171,7 +193,7 @@ def read_results(path: str | Path, detail: bool = False) -> RobotResult:
         "passed": passed,
         "total": total,
         "pct": 100.0 * passed / total if total else 0.0,
-        "skipped": int(stat.get("skip", 0)),
+        "skipped": stat_count(stat, "skip"),
         "failed": failed,
         "suites": list(walk_suites(root)) if detail else [],
     }
@@ -202,7 +224,7 @@ def gate(argv: Sequence[str]) -> int:
         json.dumps({"pass_threshold": pass_thr, "ok": ok}) + "\n",
     )
     mark = "\u2705" if ok else "\u274c"
-    job = os.environ.get("CSIT_JOB") or res["name"]
+    job = md_cell(os.environ.get("CSIT_JOB") or res["name"])
     skipped = f", {res['skipped']} skipped" if res["skipped"] else ""
     lines = [
         f"### {mark} {job} \u2014 {passed}/{total} passed ({pct:.2f}%){skipped}",
@@ -225,7 +247,7 @@ def gate(argv: Sequence[str]) -> int:
         shown = failed[:MAX_FAILED_LISTED]
         plural = "s" if len(failed) != 1 else ""
         lines += [f"<details><summary>{len(failed)} failed test{plural}</summary>", ""]
-        lines.extend(f"- {name}" for name in shown)
+        lines.extend(f"- {md_cell(name)}" for name in shown)
         if len(failed) > len(shown):
             lines.append(f"- ... and {len(failed) - len(shown)} more")
         lines += ["", "</details>", ""]
